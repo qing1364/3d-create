@@ -1,0 +1,117 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: preview
+      POSTGRES_USER: preview
+      POSTGRES_PASSWORD: preview
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U preview"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-preview}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-preview-secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://preview:preview@postgres:5432/preview
+      REDIS_URL: redis://redis:6379/0
+      TASK_MODE: celery
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://localhost:3000}
+      STORAGE_DIR: /app/storage
+      GENERATION_PROVIDER: ${GENERATION_PROVIDER:-hunyuan}
+      HUNYUAN_API_KEY: ${HUNYUAN_API_KEY:-}
+      HUNYUAN_API_BASE_URL: ${HUNYUAN_API_BASE_URL:-https://tokenhub.tencentmaas.com}
+      HUNYUAN_3D_MODEL: ${HUNYUAN_3D_MODEL:-hy-3d-3.1}
+      HUNYUAN_IMAGE_MODEL: ${HUNYUAN_IMAGE_MODEL:-hy-image-lite}
+      HUNYUAN_ENABLE_PBR: ${HUNYUAN_ENABLE_PBR:-true}
+      HUNYUAN_GENERATE_TYPE: ${HUNYUAN_GENERATE_TYPE:-Normal}
+      HUNYUAN_FACE_COUNT: ${HUNYUAN_FACE_COUNT:-500000}
+      HUNYUAN_TASK_TIMEOUT_SECONDS: ${HUNYUAN_TASK_TIMEOUT_SECONDS:-900}
+      TRIPO_API_KEY: ${TRIPO_API_KEY:-}
+      TRIPO_REGION: ${TRIPO_REGION:-china}
+      TRIPO_API_BASE_URL: ${TRIPO_API_BASE_URL:-https://api.tripo3d.com/v2/openapi}
+      TRIPO_MODEL_VERSION: ${TRIPO_MODEL_VERSION:-v2.5-20250123}
+      TRIPO_TEXTURE: ${TRIPO_TEXTURE:-true}
+      TRIPO_PBR: ${TRIPO_PBR:-true}
+      TRIPO_TEXTURE_QUALITY: ${TRIPO_TEXTURE_QUALITY:-standard}
+      TRIPO_TASK_TIMEOUT_SECONDS: ${TRIPO_TASK_TIMEOUT_SECONDS:-600}
+    ports:
+      - "8000:8000"
+    volumes:
+      - model_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker:
+    build: ./backend
+    command: celery -A app.tasks.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql+psycopg://preview:preview@postgres:5432/preview
+      REDIS_URL: redis://redis:6379/0
+      TASK_MODE: celery
+      STORAGE_DIR: /app/storage
+      GENERATION_PROVIDER: ${GENERATION_PROVIDER:-hunyuan}
+      HUNYUAN_API_KEY: ${HUNYUAN_API_KEY:-}
+      HUNYUAN_API_BASE_URL: ${HUNYUAN_API_BASE_URL:-https://tokenhub.tencentmaas.com}
+      HUNYUAN_3D_MODEL: ${HUNYUAN_3D_MODEL:-hy-3d-3.1}
+      HUNYUAN_IMAGE_MODEL: ${HUNYUAN_IMAGE_MODEL:-hy-image-lite}
+      HUNYUAN_ENABLE_PBR: ${HUNYUAN_ENABLE_PBR:-true}
+      HUNYUAN_GENERATE_TYPE: ${HUNYUAN_GENERATE_TYPE:-Normal}
+      HUNYUAN_FACE_COUNT: ${HUNYUAN_FACE_COUNT:-500000}
+      HUNYUAN_TASK_TIMEOUT_SECONDS: ${HUNYUAN_TASK_TIMEOUT_SECONDS:-900}
+      TRIPO_API_KEY: ${TRIPO_API_KEY:-}
+      TRIPO_REGION: ${TRIPO_REGION:-china}
+      TRIPO_API_BASE_URL: ${TRIPO_API_BASE_URL:-https://api.tripo3d.com/v2/openapi}
+      TRIPO_MODEL_VERSION: ${TRIPO_MODEL_VERSION:-v2.5-20250123}
+      TRIPO_TEXTURE: ${TRIPO_TEXTURE:-true}
+      TRIPO_PBR: ${TRIPO_PBR:-true}
+      TRIPO_TEXTURE_QUALITY: ${TRIPO_TEXTURE_QUALITY:-standard}
+      TRIPO_TASK_TIMEOUT_SECONDS: ${TRIPO_TASK_TIMEOUT_SECONDS:-600}
+    volumes:
+      - model_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  model_storage:
